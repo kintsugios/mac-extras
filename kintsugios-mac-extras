@@ -34,7 +34,7 @@ import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 
 # The MacTahoe icon theme (GPL-3.0), tag 2026-09-10: the same commit the
 # KintsugiOS ISO installs, so the overlay matches the installed theme.
@@ -211,6 +211,41 @@ def save_state(state):
         json.dump(state, f, indent=2)
 
 
+# Since 7.4 Cinnamon keeps the wallpaper of each monitor in picture-uri-list:
+# it moves a value set in picture-uri there and empties picture-uri.
+
+def has_background_list(background):
+    return background.props.settings_schema.has_key("picture-uri-list")
+
+
+def background_state(background):
+    state = {"picture-uri": background.get_string("picture-uri"),
+             "default": background.get_user_value("picture-uri") is None}
+    if has_background_list(background):
+        state["picture-uri-list"] = background.get_value("picture-uri-list").print_(True)
+    return state
+
+
+def uses_our_background(background):
+    values = background.get_string("picture-uri")
+    if has_background_list(background):
+        values += background.get_value("picture-uri-list").print_(False)
+    return GLib.filename_to_uri(BACKGROUND_DIR, None) in values
+
+
+def restore_background(background, state):
+    entries = None
+    if has_background_list(background):
+        entries = GLib.Variant.parse(GLib.VariantType.new("aa{sv}"), state.get("picture-uri-list", "[]"), None, None)
+        background.set_value("picture-uri-list", entries)
+    if entries is not None and entries.n_children():
+        return  # picture-uri is only read while the list is empty
+    if state.get("default") or not state["picture-uri"]:
+        background.reset("picture-uri")
+    else:
+        background.set_string("picture-uri", state["picture-uri"])
+
+
 # ---------------------------------------------------------------- commands
 
 NOTICE = _(
@@ -317,7 +352,8 @@ def install(args):
                 f.write(data)
         background = gsettings(BACKGROUND_SCHEMA)
         if background is not None:
-            state.setdefault("picture-uri", background.get_string("picture-uri"))
+            if not uses_our_background(background):
+                state["background"] = background_state(background)
             background.set_string("picture-uri", GLib.filename_to_uri(
                 os.path.join(BACKGROUND_DIR, "MacTahoe-night.jpeg"), None))
 
@@ -339,11 +375,10 @@ def remove(_args):
                 current = json.load(f).get("logo-icon", {}).get("value")
             if current == APPLE_LOGO:
                 set_spice_value(path, "logo-icon", old)
-    if state and "picture-uri" in state:
-        background = gsettings(BACKGROUND_SCHEMA)
-        if background is not None and background.get_string("picture-uri").startswith(
-                GLib.filename_to_uri(BACKGROUND_DIR, None)):
-            background.set_string("picture-uri", state["picture-uri"])
+    background = gsettings(BACKGROUND_SCHEMA)
+    if state and background is not None and uses_our_background(background):
+        # "picture-uri": written by version 0.1.0
+        restore_background(background, state.get("background", {"picture-uri": state.get("picture-uri", "")}))
     Gio.Settings.sync()
     for overlay in OVERLAYS.values():
         shutil.rmtree(os.path.join(ICON_DIR, overlay), ignore_errors=True)
