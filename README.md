@@ -20,12 +20,17 @@ Apple verbunden.
 ```sh
 kintsugios-mac-extras install              # Apple-Logo und Apple-Icons
 kintsugios-mac-extras install --wallpaper  # dazu die Tahoe-Hintergrundbilder
+kintsugios-mac-extras install --wallpaper --keep-logo  # alles, aber mit dem Logo von KintsugiOS
 kintsugios-mac-extras status
 kintsugios-mac-extras remove               # alles zurück wie vorher
 ```
 
-Die ISO bringt das Werkzeug mit. Wer im Installer auf der Software-Seite „macOS-Look“
-wählt, bekommt es bei der ersten Anmeldung automatisch ausgeführt.
+Zwischen den Stufen lässt sich jederzeit wechseln: `install` einfach mit anderen
+Optionen erneut ausführen.
+
+Die ISO bringt das Werkzeug mit. Wer im Installer auf der Software-Seite eine der
+beiden macOS-Stufen wählt (mit KintsugiOS-Logo oder mit Apple-Logo), bekommt es
+bei der ersten Anmeldung automatisch ausgeführt.
 
 Als normaler Benutzer ausführen, nicht als root: Alles gilt nur für diesen
 Benutzer. `install` zeigt vorher einen Hinweis und fragt nach (`--yes`
