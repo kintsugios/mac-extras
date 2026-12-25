@@ -28,13 +28,14 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import urllib.request
 
 import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 
 # The MacTahoe icon theme (GPL-3.0), tag 2026-09-10: the same commit the
 # KintsugiOS ISO installs, so the overlay matches the installed theme.
@@ -329,13 +330,9 @@ def install(args):
             subprocess.run(["gtk-update-icon-cache", "-q", "-f", "-t", directory], check=False)
     info(_("Installed %d Apple icons in %s.", "%d Apple-Icons in %s installiert.") % (len(icons), ICON_DIR))
 
-    for schema, theme in current.items():
-        target = OVERLAYS.get(theme, theme if theme in OVERLAYS.values() else None)
-        if target is None:
-            continue
-        state["icon-theme"].setdefault(schema, theme)
-        gsettings(schema).set_string("icon-theme", target)
-
+    # The logo before the theme: Cinnamon keeps the image it loads first, and only
+    # loads it again when the icon theme changes. The other way round it could show
+    # the icon of the same name from the old theme.
     files = spice_files(GLOBAL_MENU)
     for path in files:
         old = set_spice_value(path, "logo-icon", APPLE_LOGO)
@@ -344,6 +341,15 @@ def install(args):
     if not files:
         info(_("The global menu has no settings yet: its logo stays as it is.",
                "Das globale Menü hat noch keine Einstellungen: sein Logo bleibt, wie es ist."))
+
+    time.sleep(1)
+
+    for schema, theme in current.items():
+        target = OVERLAYS.get(theme, theme if theme in OVERLAYS.values() else None)
+        if target is None:
+            continue
+        state["icon-theme"].setdefault(schema, theme)
+        gsettings(schema).set_string("icon-theme", target)
 
     if wallpapers:
         os.makedirs(BACKGROUND_DIR, exist_ok=True)
