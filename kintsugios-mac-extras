@@ -1,0 +1,386 @@
+#!/usr/bin/python3
+"""kintsugios-mac-extras: bring back Apple's logo and Apple's look, on request.
+
+KintsugiOS ships the MacTahoe icon theme without the icons that copy Apple's:
+the Apple logo and the app icons of Finder, App Store, Photos, Safari, System
+Settings and Calculator. This tool brings them back for one user, if that user
+asks for it. It contains no Apple artwork itself: it downloads the unmodified
+MacTahoe icon theme from its authors (github.com/vinceliuice), pinned by commit
+and checked by sha256, and takes only those icons from it.
+
+What `install` does, for the user who runs it (no root):
+  - an icon theme "MacTahoe-original(-dark|-light)" in ~/.local/share/icons,
+    which holds only those icons and inherits everything else from the
+    installed MacTahoe theme, and switches to it
+  - the Apple logo in the global menu (setting "logo-icon")
+  - with --wallpaper: the Tahoe wallpapers of the MacTahoe GTK theme
+
+`remove` puts back what the user had before and deletes the downloaded files.
+Settings the user changed in the meantime are left alone.
+"""
+import argparse
+import hashlib
+import io
+import json
+import os
+import posixpath
+import shutil
+import subprocess
+import sys
+import tarfile
+import urllib.request
+
+import gi
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib  # noqa: E402
+
+VERSION = "0.1.0"
+
+# The MacTahoe icon theme (GPL-3.0), tag 2026-09-10: the same commit the
+# KintsugiOS ISO installs, so the overlay matches the installed theme.
+ICONS_REPO = "vinceliuice/MacTahoe-icon-theme"
+ICONS_COMMIT = "839848b9a8a38a92a6936e30c4abe35cc6f2546d"
+ICONS_SHA256 = "00cb36a3883e40687ade9f57a0c1dd3e14fda84b73efc69aa86e2be67f32ab0a"
+
+# The wallpapers of the MacTahoe GTK theme (MIT), tag 2026-09-10
+WALLPAPER_REPO = "vinceliuice/MacTahoe-gtk-theme"
+WALLPAPER_COMMIT = "0aa2a2ba1e07277a49dae9a3b90881c899d2afbe"
+WALLPAPERS = {
+    "MacTahoe-day.jpeg": "d9690911d21df7b594a5f200874a8785fac3119d691e2e3fffd52a95138878e2",
+    "MacTahoe-night.jpeg": "d8e4ff9501188aab8a4fa9f9515bed825eb73ab1fb65acca30a9e2b708cc2965",
+}
+
+# The icons the ISO removes (see iso-builder, files/chroot_build.sh), by name
+# without .svg; every link to them comes back with them.
+APPLE_LOOKALIKES = {
+    "start-here", "start-here-symbolic", "folder-apple", "folder-apple-symbolic",
+    "file-manager", "softwarecenter", "system-software-install", "shotwell", "safari",
+    "preferences", "preferences-system", "application-default-icon", "calc",
+}
+
+# Installed MacTahoe variant → its overlay with the Apple icons
+OVERLAYS = {
+    "MacTahoe": "MacTahoe-original",
+    "MacTahoe-dark": "MacTahoe-original-dark",
+    "MacTahoe-light": "MacTahoe-original-light",
+}
+APPLE_LOGO = "start-here-symbolic"
+
+INTERFACE_SCHEMAS = ("org.cinnamon.desktop.interface", "org.gnome.desktop.interface")
+BACKGROUND_SCHEMA = "org.cinnamon.desktop.background"
+GLOBAL_MENU = "global-menu@kintsugios"
+
+DATA_DIR = GLib.get_user_data_dir()
+ICON_DIR = os.path.join(DATA_DIR, "icons")
+BACKGROUND_DIR = os.path.join(DATA_DIR, "backgrounds", "kintsugios-mac-extras")
+SPICES_DIR = os.path.join(GLib.get_user_config_dir(), "cinnamon", "spices")
+STATE_FILE = os.path.join(GLib.get_user_state_dir(), "kintsugios-mac-extras", "state.json")
+
+GERMAN = os.environ.get("LC_ALL", os.environ.get("LC_MESSAGES", os.environ.get("LANG", ""))).startswith("de")
+
+
+def _(en, de):
+    return de if GERMAN else en
+
+
+def info(text):
+    print(text)
+
+
+def fail(text):
+    print(_("Error: ", "Fehler: ") + text, file=sys.stderr)
+    sys.exit(1)
+
+
+# ---------------------------------------------------------------- downloads
+
+def download(url, sha256):
+    """→ the bytes at url, after checking their sha256"""
+    try:
+        with urllib.request.urlopen(url, timeout=60) as response:
+            data = response.read()
+    except OSError as e:
+        fail(_("Download failed: %s (%s)", "Download fehlgeschlagen: %s (%s)") % (url, e))
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != sha256:
+        fail(_("%s has the wrong checksum (%s instead of %s); nothing was changed.",
+               "%s hat die falsche Prüfsumme (%s statt %s); nichts wurde geändert.") % (url, digest, sha256))
+    return data
+
+
+def apple_icons(archive):
+    """→ {path in the theme: svg bytes} of the Apple icons in the icon theme
+    archive, with every link to them resolved to a file.
+
+    The theme's install.sh merges src/ (files) and links/ (symbolic links) into
+    one tree; the same happens here, in memory."""
+    tree = {}  # path in the theme → ("file", member) or ("link", target path)
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
+        for member in tar.getmembers():
+            parts = member.name.split("/", 2)
+            if len(parts) < 3 or parts[1] not in ("src", "links") or not member.name.endswith(".svg"):
+                continue
+            path = parts[2]
+            if member.isfile():
+                tree[path] = ("file", member)
+            elif member.issym():
+                tree[path] = ("link", posixpath.normpath(posixpath.join(posixpath.dirname(path), member.linkname)))
+
+        def resolve(path):
+            for _hop in range(40):
+                entry = tree.get(path)
+                if entry is None:
+                    return None
+                if entry[0] == "file":
+                    return path
+                path = entry[1]
+            return None
+
+        icons = {}
+        for path in tree:
+            target = resolve(path)
+            if target is None or posixpath.basename(target)[:-len(".svg")] not in APPLE_LOOKALIKES:
+                continue
+            if path.startswith("/") or ".." in path.split("/"):
+                continue
+            icons[path] = tar.extractfile(tree[target][1]).read()
+        index = tar.extractfile(tar.getmember(tar.getnames()[0].split("/")[0] + "/src/index.theme")).read().decode()
+    if not icons:
+        fail(_("No Apple icons found in the icon theme.", "Keine Apple-Icons im Icon-Theme gefunden."))
+    return icons, index
+
+
+# ---------------------------------------------------------------- settings
+
+def gsettings(schema):
+    source = Gio.SettingsSchemaSource.get_default()
+    if source is None or source.lookup(schema, True) is None:
+        return None
+    return Gio.Settings.new(schema)
+
+
+def icon_theme_exists(name):
+    dirs = [ICON_DIR, os.path.expanduser("~/.icons")] + [os.path.join(d, "icons") for d in GLib.get_system_data_dirs()]
+    return any(os.path.isfile(os.path.join(d, name, "index.theme")) for d in dirs)
+
+
+def spice_files(uuid):
+    directory = os.path.join(SPICES_DIR, uuid)
+    try:
+        return sorted(os.path.join(directory, f) for f in os.listdir(directory) if f.endswith(".json"))
+    except FileNotFoundError:
+        return []
+
+
+def set_spice_value(path, key, value):
+    """Sets an applet setting in its file and tells the running Cinnamon,
+    which no longer watches the file. → the previous value, or None"""
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    if not isinstance(data.get(key), dict):
+        return None
+    old = data[key].get("value")
+    data[key]["value"] = value
+    tmp = path + ".mac-extras-new"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=4, ensure_ascii=False)
+    os.replace(tmp, path)
+    uuid = os.path.basename(os.path.dirname(path))
+    instance = os.path.basename(path)[:-len(".json")]
+    try:
+        Gio.bus_get_sync(Gio.BusType.SESSION, None).call_sync(
+            "org.Cinnamon", "/org/Cinnamon", "org.Cinnamon", "updateSetting",
+            GLib.Variant("(ssss)", (uuid, instance, key, json.dumps(value))),
+            None, Gio.DBusCallFlags.NONE, 5000, None)
+    except GLib.Error:
+        pass  # no Cinnamon running: it reads the file when it starts
+    return old
+
+
+def load_state():
+    try:
+        with open(STATE_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return None
+
+
+def save_state(state):
+    os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
+    with open(STATE_FILE, "w", encoding="utf-8") as f:
+        json.dump(state, f, indent=2)
+
+
+# ---------------------------------------------------------------- commands
+
+NOTICE = _(
+    """This brings back Apple's logo and the icons that copy Apple's app icons
+(Finder, App Store, Photos, Safari, System Settings, Calculator), and with
+--wallpaper the Tahoe wallpapers. They come from the MacTahoe themes by
+vinceliuice (github.com/vinceliuice), downloaded now, for you only.
+
+Apple and the Apple logo are trademarks of Apple Inc. KintsugiOS is not
+affiliated with Apple, and doesn't ship these files itself.""",
+    """Damit kommen Apples Logo und die Icons zurück, die Apples App-Icons
+nachbilden (Finder, App Store, Fotos, Safari, Systemeinstellungen, Rechner),
+mit --wallpaper auch die Tahoe-Hintergrundbilder. Sie stammen aus den
+MacTahoe-Themes von vinceliuice (github.com/vinceliuice) und werden jetzt
+heruntergeladen, nur für dich.
+
+Apple und das Apple-Logo sind Marken der Apple Inc. KintsugiOS ist nicht mit
+Apple verbunden und liefert diese Dateien nicht selbst aus.""")
+
+
+def confirm():
+    info(NOTICE)
+    try:
+        answer = input(_("\nContinue? [y/N] ", "\nFortfahren? [j/N] "))
+    except EOFError:
+        answer = ""
+    return answer.strip().lower() in ("y", "yes", "j", "ja")
+
+
+def install(args):
+    state = load_state() or {"icon-theme": {}, "logo-icon": {}}
+    if not args.yes and not confirm():
+        info(_("Nothing was changed.", "Nichts wurde geändert."))
+        return
+
+    current = {}
+    for schema in INTERFACE_SCHEMAS:
+        settings = gsettings(schema)
+        if settings is not None:
+            current[schema] = settings.get_string("icon-theme")
+    base = current.get(INTERFACE_SCHEMAS[0])
+    if base in OVERLAYS.values():
+        base = next(k for k, v in OVERLAYS.items() if v == base)
+    if base not in OVERLAYS:
+        fail(_("The icon theme is %s, not MacTahoe: the Apple icons only fit MacTahoe.",
+               "Das Icon-Theme ist %s, nicht MacTahoe: Die Apple-Icons passen nur zu MacTahoe.") % base)
+
+    info(_("Downloading the MacTahoe icon theme...", "Lade das MacTahoe-Icon-Theme..."))
+    archive = download("https://codeload.github.com/%s/tar.gz/%s" % (ICONS_REPO, ICONS_COMMIT), ICONS_SHA256)
+    icons, index = apple_icons(archive)
+
+    wallpapers = {}
+    if args.wallpaper:
+        info(_("Downloading the Tahoe wallpapers...", "Lade die Tahoe-Hintergrundbilder..."))
+        for name, sha256 in WALLPAPERS.items():
+            wallpapers[name] = download("https://raw.githubusercontent.com/%s/%s/wallpaper/%s"
+                                        % (WALLPAPER_REPO, WALLPAPER_COMMIT, name), sha256)
+
+    # Everything is downloaded and checked: only now change anything
+    for variant, overlay in OVERLAYS.items():
+        if not icon_theme_exists(variant):
+            continue
+        directory = os.path.join(ICON_DIR, overlay)
+        shutil.rmtree(directory, ignore_errors=True)
+        for path, svg in icons.items():
+            os.makedirs(os.path.dirname(os.path.join(directory, path)), exist_ok=True)
+            with open(os.path.join(directory, path), "wb") as f:
+                f.write(svg)
+        lines = []
+        for line in index.splitlines():
+            if line.startswith("Name="):
+                line = "Name=%s" % overlay
+            elif line.startswith("Comment="):
+                line = "Comment=%s with Apple's logo and app icons (kintsugios-mac-extras)" % variant
+            elif line.startswith("Inherits="):
+                line = "Inherits=%s,Mint-Y,Adwaita,hicolor" % variant
+            lines.append(line)
+        with open(os.path.join(directory, "index.theme"), "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+        if shutil.which("gtk-update-icon-cache"):
+            subprocess.run(["gtk-update-icon-cache", "-q", "-f", "-t", directory], check=False)
+    info(_("Installed %d Apple icons in %s.", "%d Apple-Icons in %s installiert.") % (len(icons), ICON_DIR))
+
+    for schema, theme in current.items():
+        target = OVERLAYS.get(theme, theme if theme in OVERLAYS.values() else None)
+        if target is None:
+            continue
+        state["icon-theme"].setdefault(schema, theme)
+        gsettings(schema).set_string("icon-theme", target)
+
+    files = spice_files(GLOBAL_MENU)
+    for path in files:
+        old = set_spice_value(path, "logo-icon", APPLE_LOGO)
+        if old is not None and old != APPLE_LOGO:
+            state["logo-icon"].setdefault(path, old)
+    if not files:
+        info(_("The global menu has no settings yet: its logo stays as it is.",
+               "Das globale Menü hat noch keine Einstellungen: sein Logo bleibt, wie es ist."))
+
+    if wallpapers:
+        os.makedirs(BACKGROUND_DIR, exist_ok=True)
+        for name, data in wallpapers.items():
+            with open(os.path.join(BACKGROUND_DIR, name), "wb") as f:
+                f.write(data)
+        background = gsettings(BACKGROUND_SCHEMA)
+        if background is not None:
+            state.setdefault("picture-uri", background.get_string("picture-uri"))
+            background.set_string("picture-uri", GLib.filename_to_uri(
+                os.path.join(BACKGROUND_DIR, "MacTahoe-night.jpeg"), None))
+
+    Gio.Settings.sync()
+    save_state(state)
+    info(_("Done. Undo with: kintsugios-mac-extras remove",
+           "Fertig. Rückgängig mit: kintsugios-mac-extras remove"))
+
+
+def remove(_args):
+    state = load_state()
+    for schema, theme in (state or {}).get("icon-theme", {}).items():
+        settings = gsettings(schema)
+        if settings is not None and settings.get_string("icon-theme") in OVERLAYS.values():
+            settings.set_string("icon-theme", theme)
+    for path, old in (state or {}).get("logo-icon", {}).items():
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as f:
+                current = json.load(f).get("logo-icon", {}).get("value")
+            if current == APPLE_LOGO:
+                set_spice_value(path, "logo-icon", old)
+    if state and "picture-uri" in state:
+        background = gsettings(BACKGROUND_SCHEMA)
+        if background is not None and background.get_string("picture-uri").startswith(
+                GLib.filename_to_uri(BACKGROUND_DIR, None)):
+            background.set_string("picture-uri", state["picture-uri"])
+    Gio.Settings.sync()
+    for overlay in OVERLAYS.values():
+        shutil.rmtree(os.path.join(ICON_DIR, overlay), ignore_errors=True)
+    shutil.rmtree(BACKGROUND_DIR, ignore_errors=True)
+    shutil.rmtree(os.path.dirname(STATE_FILE), ignore_errors=True)
+    info(_("Removed. KintsugiOS's own icons and logo are back.",
+           "Entfernt. Die Icons und das Logo von KintsugiOS sind zurück."))
+
+
+def status(_args):
+    installed = [o for o in OVERLAYS.values() if os.path.isdir(os.path.join(ICON_DIR, o))]
+    theme = gsettings(INTERFACE_SCHEMAS[0]).get_string("icon-theme")
+    info(_("Apple icons installed: %s", "Apple-Icons installiert: %s") % (", ".join(installed) or _("no", "nein")))
+    info(_("Icon theme in use: %s", "Aktives Icon-Theme: %s") % theme)
+    info(_("Tahoe wallpapers: %s", "Tahoe-Hintergrundbilder: %s")
+         % (_("yes", "ja") if os.path.isdir(BACKGROUND_DIR) else _("no", "nein")))
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        prog="kintsugios-mac-extras",
+        description=_("Bring back Apple's logo and look-alike icons, for the current user.",
+                      "Apples Logo und die nachgebildeten Icons zurückholen, für den aktuellen Benutzer."))
+    parser.add_argument("--version", action="version", version=VERSION)
+    commands = parser.add_subparsers(dest="command", required=True)
+    p = commands.add_parser("install", help=_("download and switch on", "herunterladen und einschalten"))
+    p.add_argument("--wallpaper", action="store_true", help=_("also the Tahoe wallpapers", "auch die Tahoe-Hintergrundbilder"))
+    p.add_argument("-y", "--yes", action="store_true", help=_("don't ask", "nicht nachfragen"))
+    p.set_defaults(func=install)
+    commands.add_parser("remove", help=_("undo everything", "alles rückgängig machen")).set_defaults(func=remove)
+    commands.add_parser("status", help=_("show what is installed", "zeigen, was installiert ist")).set_defaults(func=status)
+    args = parser.parse_args()
+    if os.geteuid() == 0:
+        fail(_("Run this as the user whose desktop it is for, not as root.",
+               "Als der Benutzer ausführen, für dessen Desktop es ist, nicht als root."))
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
