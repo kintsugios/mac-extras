@@ -14,6 +14,9 @@ What `install` does, for the user who runs it (no root):
     installed MacTahoe theme, and switches to it
   - the Apple logo in the global menu (setting "logo-icon")
   - with --wallpaper: the Tahoe wallpapers of the MacTahoe GTK theme
+  - with --keep-logo: all of this but the Apple logo; KintsugiOS's stays
+
+Running `install` again with other options switches between them.
 
 `remove` puts back what the user had before and deletes the downloaded files.
 Settings the user changed in the meantime are left alone.
@@ -35,7 +38,7 @@ import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
-VERSION = "0.1.2"
+VERSION = "0.2.0"
 
 # The MacTahoe icon theme (GPL-3.0), tag 2026-09-10: the same commit the
 # KintsugiOS ISO installs, so the overlay matches the installed theme.
@@ -58,6 +61,9 @@ APPLE_LOOKALIKES = {
     "file-manager", "softwarecenter", "system-software-install", "shotwell", "safari",
     "preferences", "preferences-system", "application-default-icon", "calc",
 }
+
+# Those of them that show the Apple logo: left out with --keep-logo
+APPLE_LOGOS = {"start-here", "start-here-symbolic", "folder-apple", "folder-apple-symbolic"}
 
 # Installed MacTahoe variant → its overlay with the Apple icons
 OVERLAYS = {
@@ -109,8 +115,8 @@ def download(url, sha256):
     return data
 
 
-def apple_icons(archive):
-    """→ {path in the theme: svg bytes} of the Apple icons in the icon theme
+def apple_icons(archive, wanted=APPLE_LOOKALIKES):
+    """→ {path in the theme: svg bytes} of the wanted Apple icons in the icon theme
     archive, with every link to them resolved to a file.
 
     The theme's install.sh merges src/ (files) and links/ (symbolic links) into
@@ -140,7 +146,7 @@ def apple_icons(archive):
         icons = {}
         for path in tree:
             target = resolve(path)
-            if target is None or posixpath.basename(target)[:-len(".svg")] not in APPLE_LOOKALIKES:
+            if target is None or posixpath.basename(target)[:-len(".svg")] not in wanted:
                 continue
             if path.startswith("/") or ".." in path.split("/"):
                 continue
@@ -252,14 +258,15 @@ def restore_background(background, state):
 NOTICE = _(
     """This brings back Apple's logo and the icons that copy Apple's app icons
 (Finder, App Store, Photos, Safari, System Settings, Calculator), and with
---wallpaper the Tahoe wallpapers. They come from the MacTahoe themes by
+--wallpaper the Tahoe wallpapers. With --keep-logo, the logo stays KintsugiOS's. They come from the MacTahoe themes by
 vinceliuice (github.com/vinceliuice), downloaded now, for you only.
 
 Apple and the Apple logo are trademarks of Apple Inc. KintsugiOS is not
 affiliated with Apple, and doesn't ship these files itself.""",
     """Damit kommen Apples Logo und die Icons zurück, die Apples App-Icons
 nachbilden (Finder, App Store, Fotos, Safari, Systemeinstellungen, Rechner),
-mit --wallpaper auch die Tahoe-Hintergrundbilder. Sie stammen aus den
+mit --wallpaper auch die Tahoe-Hintergrundbilder. Mit --keep-logo bleibt das
+Logo von KintsugiOS. Sie stammen aus den
 MacTahoe-Themes von vinceliuice (github.com/vinceliuice) und werden jetzt
 heruntergeladen, nur für dich.
 
@@ -296,7 +303,7 @@ def install(args):
 
     info(_("Downloading the MacTahoe icon theme...", "Lade das MacTahoe-Icon-Theme..."))
     archive = download("https://codeload.github.com/%s/tar.gz/%s" % (ICONS_REPO, ICONS_COMMIT), ICONS_SHA256)
-    icons, index = apple_icons(archive)
+    icons, index = apple_icons(archive, APPLE_LOOKALIKES - APPLE_LOGOS if args.keep_logo else APPLE_LOOKALIKES)
 
     wallpapers = {}
     if args.wallpaper:
@@ -334,11 +341,15 @@ def install(args):
     # loads it again when the icon theme changes. The other way round it could show
     # the icon of the same name from the old theme.
     files = spice_files(GLOBAL_MENU)
-    for path in files:
-        old = set_spice_value(path, "logo-icon", APPLE_LOGO)
-        if old is not None and old != APPLE_LOGO:
-            state["logo-icon"].setdefault(path, old)
-    if not files:
+    if args.keep_logo:
+        restore_logo(state)  # an earlier install may have set Apple's
+        state["logo-icon"] = {}
+    else:
+        for path in files:
+            old = set_spice_value(path, "logo-icon", APPLE_LOGO)
+            if old is not None and old != APPLE_LOGO:
+                state["logo-icon"].setdefault(path, old)
+    if not files and not args.keep_logo:
         info(_("The global menu has no settings yet: its logo stays as it is.",
                "Das globale Menü hat noch keine Einstellungen: sein Logo bleibt, wie es ist."))
 
@@ -369,18 +380,23 @@ def install(args):
            "Fertig. Rückgängig mit: kintsugios-mac-extras remove"))
 
 
+def restore_logo(state):
+    """Puts back the logo from before, where Apple's is still set"""
+    for path, old in state.get("logo-icon", {}).items():
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as f:
+                current = json.load(f).get("logo-icon", {}).get("value")
+            if current == APPLE_LOGO:
+                set_spice_value(path, "logo-icon", old)
+
+
 def remove(_args):
     state = load_state()
     for schema, theme in (state or {}).get("icon-theme", {}).items():
         settings = gsettings(schema)
         if settings is not None and settings.get_string("icon-theme") in OVERLAYS.values():
             settings.set_string("icon-theme", theme)
-    for path, old in (state or {}).get("logo-icon", {}).items():
-        if os.path.isfile(path):
-            with open(path, encoding="utf-8") as f:
-                current = json.load(f).get("logo-icon", {}).get("value")
-            if current == APPLE_LOGO:
-                set_spice_value(path, "logo-icon", old)
+    restore_logo(state or {})
     background = gsettings(BACKGROUND_SCHEMA)
     if state and background is not None and uses_our_background(background):
         # "picture-uri": written by version 0.1.0
@@ -412,6 +428,9 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     p = commands.add_parser("install", help=_("download and switch on", "herunterladen und einschalten"))
     p.add_argument("--wallpaper", action="store_true", help=_("also the Tahoe wallpapers", "auch die Tahoe-Hintergrundbilder"))
+    p.add_argument("--keep-logo", action="store_true",
+                   help=_("everything but the Apple logo: KintsugiOS's stays",
+                          "alles außer dem Apple-Logo: Das von KintsugiOS bleibt"))
     p.add_argument("-y", "--yes", action="store_true", help=_("don't ask", "nicht nachfragen"))
     p.set_defaults(func=install)
     commands.add_parser("remove", help=_("undo everything", "alles rückgängig machen")).set_defaults(func=remove)
