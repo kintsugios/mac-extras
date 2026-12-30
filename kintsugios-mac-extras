@@ -61,6 +61,7 @@ APPLE_LOOKALIKES = {
     "file-manager", "softwarecenter", "system-software-install", "shotwell", "safari",
     "preferences", "preferences-system", "application-default-icon", "calc",
     "gnome-disks", "computer",
+    "utilities-system-monitor",
 }
 
 # Those of them that show the Apple logo: left out with --keep-logo
