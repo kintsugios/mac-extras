@@ -56,8 +56,8 @@ geändert hat, und löscht alle heruntergeladenen Dateien.
 
 ## Pflege
 
-Ändert der iso-builder die Liste der entfernten Icons (`APPLE_LOOKALIKES` in
-`files/chroot_build.sh`) oder den Commit des Icon-Themes, muss beides hier in
+Ändert `kintsugios-look` die Liste der entfernten Icons (`APPLE_LOOKALIKES` in
+`tools/make-theme.sh`) oder den Commit des Icon-Themes, muss beides hier in
 `kintsugios-mac-extras` nachgezogen werden, sonst passt das Overlay nicht.
 
 Neuen Commit festlegen: Archiv von

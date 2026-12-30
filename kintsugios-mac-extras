@@ -54,16 +54,18 @@ WALLPAPERS = {
     "MacTahoe-night.jpeg": "d8e4ff9501188aab8a4fa9f9515bed825eb73ab1fb65acca30a9e2b708cc2965",
 }
 
-# The icons the ISO removes (see iso-builder, files/chroot_build.sh), by name
+# The icons the ISO removes (see kintsugios-look, tools/make-theme.sh), by name
 # without .svg; every link to them comes back with them.
 APPLE_LOOKALIKES = {
     "start-here", "start-here-symbolic", "folder-apple", "folder-apple-symbolic",
     "file-manager", "softwarecenter", "system-software-install", "shotwell", "safari",
     "preferences", "preferences-system", "application-default-icon", "calc",
+    "gnome-disks", "computer",
 }
 
 # Those of them that show the Apple logo: left out with --keep-logo
-APPLE_LOGOS = {"start-here", "start-here-symbolic", "folder-apple", "folder-apple-symbolic"}
+APPLE_LOGOS = {"start-here", "start-here-symbolic", "folder-apple", "folder-apple-symbolic",
+               "gnome-disks", "computer"}
 
 # Installed MacTahoe variant → its overlay with the Apple icons
 OVERLAYS = {

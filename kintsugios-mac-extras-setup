@@ -1,0 +1,25 @@
+#!/bin/bash
+# Started at login when "macOS look" was ticked in the installer: runs
+# kintsugios-mac-extras once for this user. It needs the internet, so it
+# waits for a connection and tries again at the next login if there is none.
+# Usage: kintsugios-mac-extras-setup [--wallpaper]
+set -u
+
+DONE=${XDG_STATE_HOME:-${HOME}/.local/state}/kintsugios-mac-extras-setup.done
+[ ! -e "${DONE}" ] || exit 0
+
+# The logo is a setting of the global menu, which Cinnamon creates at the first login
+for _ in $(seq 30); do
+  compgen -G "${XDG_CONFIG_HOME:-${HOME}/.config}/cinnamon/spices/global-menu@kintsugios/*.json" >/dev/null && break
+  sleep 2
+done
+
+for _ in $(seq 20); do
+  if kintsugios-mac-extras install --yes "$@"; then
+    mkdir -p "$(dirname "${DONE}")"
+    touch "${DONE}"
+    exit 0
+  fi
+  sleep 30
+done
+exit 1

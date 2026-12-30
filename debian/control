@@ -1,0 +1,18 @@
+Source: kintsugios-mac-extras
+Section: x11
+Priority: optional
+Maintainer: Christian Manivong <13945902+chrismanivong@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: kintsugios-mac-extras
+Architecture: all
+Depends: ${misc:Depends}, python3, python3-gi
+Recommends: cinnamon-kintsugi-addons, kintsugios-look
+Description: Apple logo and Apple-like icons for one user, on request
+ KintsugiOS leaves out the icons of the MacTahoe theme that copy Apple's. This
+ tool downloads them for a user who asks for them, checks them, and can undo it.
+ The package contains no Apple graphics.
+ .
+ Not affiliated with Apple Inc.
