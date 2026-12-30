@@ -1,65 +1,63 @@
 # kintsugios-mac-extras
 
-KintsugiOS sieht aus wie macOS Tahoe, liefert aber keine Apple-Grafiken aus: Das
-ISO entfernt aus dem MacTahoe-Icon-Theme das Apple-Logo und die Icons, die
-Apples App-Icons nachbilden (Finder, App Store, Fotos, Safari,
-Systemeinstellungen, Rechner). An ihre Stelle treten die Icons von Linux Mint.
+KintsugiOS looks like macOS Tahoe but ships none of Apple's artwork: the ISO removes the Apple logo from
+the MacTahoe icon theme, and the icons that imitate Apple's app icons (Finder, App Store, Photos, Safari,
+System Settings, Calculator). The icons of Linux Mint take their place.
 
-`kintsugios-mac-extras` holt sie für Nutzer, die das ausdrücklich wollen, zurück.
+`kintsugios-mac-extras` brings them back for users who explicitly want them.
 
-**Dieses Repo enthält keine Apple-Grafiken.** Das Werkzeug lädt die Dateien erst
-beim Nutzer herunter, unverändert aus den Repos ihres Autors
-([vinceliuice](https://github.com/vinceliuice)), fest auf einen Commit
-und per sha256 geprüft. Stimmt eine Prüfsumme nicht, ändert es nichts.
+**This repository contains none of Apple's artwork.** The tool downloads the files on the user's
+computer, unchanged from the repositories of their author
+([vinceliuice](https://github.com/vinceliuice)), pinned to a commit and checked by sha256. If a checksum
+does not match, it changes nothing.
 
-Apple und das Apple-Logo sind Marken der Apple Inc. KintsugiOS ist nicht mit
-Apple verbunden.
+Apple and the Apple logo are trademarks of Apple Inc. KintsugiOS is not affiliated with Apple.
 
-## Benutzung
+## Usage
 
 ```sh
-kintsugios-mac-extras install              # Apple-Logo und Apple-Icons
-kintsugios-mac-extras install --wallpaper  # dazu die Tahoe-Hintergrundbilder
-kintsugios-mac-extras install --wallpaper --keep-logo  # alles, aber mit dem Logo von KintsugiOS
+kintsugios-mac-extras install              # Apple logo and Apple icons
+kintsugios-mac-extras install --wallpaper  # the Tahoe wallpapers too
+kintsugios-mac-extras install --wallpaper --keep-logo  # everything, but with the logo of KintsugiOS
 kintsugios-mac-extras status
-kintsugios-mac-extras remove               # alles zurück wie vorher
+kintsugios-mac-extras remove               # everything back as before
 ```
 
-Zwischen den Stufen lässt sich jederzeit wechseln: `install` einfach mit anderen
-Optionen erneut ausführen.
+You can switch between the levels at any time: just run `install` again with other options.
 
-Die ISO bringt das Werkzeug mit. Wer im Installer auf der Software-Seite eine der
-beiden macOS-Stufen wählt (mit KintsugiOS-Logo oder mit Apple-Logo), bekommt es
-bei der ersten Anmeldung automatisch ausgeführt.
+The ISO brings the tool along. If you choose one of the two macOS levels on the software page of the
+installer (with the KintsugiOS logo or with the Apple logo), it runs by itself at the first login.
 
-Als normaler Benutzer ausführen, nicht als root: Alles gilt nur für diesen
-Benutzer. `install` zeigt vorher einen Hinweis und fragt nach (`--yes`
-überspringt das).
+Run it as a normal user, not as root: everything applies to this user only. `install` shows a notice
+first and asks (`--yes` skips that).
 
-## Was passiert
+## What happens
 
-| Was | Wie |
+| What | How |
 |---|---|
-| Apple-Icons | Aus [MacTahoe-icon-theme](https://github.com/vinceliuice/MacTahoe-icon-theme) (GPL-3.0), demselben Commit wie im ISO, werden genau die Icons genommen, die das ISO entfernt, samt allen Namen, die darauf verweisen (z. B. `nemo` → Finder, `mintinstall` → App Store). Sie landen als eigenes, kleines Icon-Theme `MacTahoe-original`, `-dark` und `-light` in `~/.local/share/icons`. Es erbt alles andere vom installierten MacTahoe. Das aktive Icon-Theme wird auf die passende Variante umgestellt (Cinnamon und GTK 4). |
-| Apple-Logo im globalen Menü | Einstellung `logo-icon` von `global-menu@kintsugios` → `start-here-symbolic`. Cinnamon wird über D-Bus (`org.Cinnamon.updateSetting`) benachrichtigt, das Logo wechselt sofort. |
-| Tahoe-Hintergrundbilder (`--wallpaper`) | `MacTahoe-day.jpeg` und `MacTahoe-night.jpeg` aus [MacTahoe-gtk-theme](https://github.com/vinceliuice/MacTahoe-gtk-theme) nach `~/.local/share/backgrounds/kintsugios-mac-extras/`. Die Nacht-Variante wird zum Hintergrund. |
+| Apple icons | From [MacTahoe-icon-theme](https://github.com/vinceliuice/MacTahoe-icon-theme) (GPL-3.0), at the same commit as in the ISO, it takes exactly the icons the ISO removes, with all names that point to them (e.g. `nemo` → Finder, `mintinstall` → App Store). They go to `~/.local/share/icons` as a small icon theme of their own, `MacTahoe-original`, `-dark` and `-light`. It inherits everything else from the installed MacTahoe. The active icon theme is switched to the matching variant (Cinnamon and GTK 4). |
+| Apple logo in the global menu | Setting `logo-icon` of `global-menu@kintsugios` → `start-here-symbolic`. Cinnamon is told over D-Bus (`org.Cinnamon.updateSetting`), and the logo changes at once. |
+| Tahoe wallpapers (`--wallpaper`) | `MacTahoe-day.jpeg` and `MacTahoe-night.jpeg` from [MacTahoe-gtk-theme](https://github.com/vinceliuice/MacTahoe-gtk-theme) to `~/.local/share/backgrounds/kintsugios-mac-extras/`. The night variant becomes the wallpaper. |
 
-Die vorherigen Werte stehen in `~/.local/state/kintsugios-mac-extras/state.json`.
-`remove` setzt sie zurück, aber nur dort, wo der Nutzer seitdem nichts selbst
-geändert hat, und löscht alle heruntergeladenen Dateien.
+The previous values are in `~/.local/state/kintsugios-mac-extras/state.json`. `remove` restores them, but
+only where the user has not changed anything since, and deletes all downloaded files.
 
-## Voraussetzungen
+## Requirements
 
-- KintsugiOS bzw. Cinnamon mit dem MacTahoe-Icon-Theme als aktivem Icon-Theme
-  (sonst bricht `install` mit einer Meldung ab)
-- `python3` mit PyGObject (in Linux Mint vorhanden), Internetzugang
+- KintsugiOS, or Cinnamon with the MacTahoe icon theme as the active one (otherwise `install` stops with
+  a message)
+- `python3` with PyGObject (part of Linux Mint), internet access
 
-## Pflege
+## Maintenance
 
-Ändert `kintsugios-look` die Liste der entfernten Icons (`APPLE_LOOKALIKES` in
-`tools/make-theme.sh`) oder den Commit des Icon-Themes, muss beides hier in
-`kintsugios-mac-extras` nachgezogen werden, sonst passt das Overlay nicht.
+If [`kintsugios-look`](https://github.com/kintsugios/look) changes its list of removed icons
+(`APPLE_LOOKALIKES` in `tools/make-theme.sh`) or the commit of the icon theme, `kintsugios-mac-extras` has
+to follow in both, otherwise the overlay does not fit.
 
-Neuen Commit festlegen: Archiv von
-`https://codeload.github.com/vinceliuice/MacTahoe-icon-theme/tar.gz/<commit>`
-laden, `sha256sum` bilden, beides oben im Skript eintragen.
+To pin a new commit: download the archive from
+`https://codeload.github.com/vinceliuice/MacTahoe-icon-theme/tar.gz/<commit>`, take its `sha256sum` and
+enter both at the top of the script.
+
+## License
+
+BSD-3-Clause
