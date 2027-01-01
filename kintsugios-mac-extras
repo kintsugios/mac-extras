@@ -38,7 +38,7 @@ import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
-VERSION = "0.2.0"
+VERSION = "0.3.1"
 
 # The MacTahoe icon theme (GPL-3.0), tag 2026-09-10: the same commit the
 # KintsugiOS ISO installs, so the overlay matches the installed theme.
@@ -79,6 +79,29 @@ APPLE_LOGO = "start-here-symbolic"
 INTERFACE_SCHEMAS = ("org.cinnamon.desktop.interface", "org.gnome.desktop.interface")
 BACKGROUND_SCHEMA = "org.cinnamon.desktop.background"
 GLOBAL_MENU = "global-menu@kintsugios"
+# Apps of KintsugiOS that take the place of an Apple app → Apple's icon for it,
+# as it is called in the icon theme
+STAND_INS = {
+    "velocitty": "terminal",            # Terminal
+    "sidra": "gnome-music",             # Music
+}
+# The Cutefish desktop reads these from files of its own, not from the icon
+# theme: file there → the icon that goes there
+DESKTOP_DIR = "/usr/share/cutefish-compositor/shell"
+DESKTOP_ICONS = {"launchpad.svg": "apps/scalable/view-app-grid.svg"}
+MENU_BAR_ICONS = {
+    "audio-volume-high-symbolic": "status/symbolic/audio-volume-high-symbolic.svg",
+    "audio-volume-medium-symbolic": "status/symbolic/audio-volume-medium-symbolic.svg",
+    "audio-volume-low-symbolic": "status/symbolic/audio-volume-low-symbolic.svg",
+    "audio-volume-muted-symbolic": "status/symbolic/audio-volume-muted-symbolic.svg",
+    "bluetooth-symbolic": "status/symbolic/bluetooth-active-symbolic.svg",
+    "bluetooth-disabled-symbolic": "status/symbolic/bluetooth-disabled-symbolic.svg",
+    "control": "apps/symbolic/utilities-tweak-tool-symbolic.svg",
+}
+# Every icon there exists for a light and for a dark bar
+MENU_BAR_COLOURS = {"light": b"#000000", "dark": b"#ffffff"}
+PACKAGE = "kintsugios-mac-extras"
+CUTEFISH = ("org.cutefish.Services", "/org/cutefish/Services/Appearance", "org.cutefish.Services.Appearance")
 
 DATA_DIR = GLib.get_user_data_dir()
 ICON_DIR = os.path.join(DATA_DIR, "icons")
@@ -256,6 +279,95 @@ def restore_background(background, state):
         background.set_string("picture-uri", state["picture-uri"])
 
 
+# The Cutefish desktop keeps its settings in a service of its own
+
+def cutefish_call(interface, method, arguments, reply=None):
+    name, path, _interface = CUTEFISH
+    return Gio.bus_get_sync(Gio.BusType.SESSION, None).call_sync(
+        name, path, interface, method, arguments, reply, Gio.DBusCallFlags.NO_AUTO_START, 5000, None)
+
+
+def cutefish_get(name):
+    """→ a setting of the running Cutefish desktop, or None on another desktop"""
+    try:
+        return cutefish_call("org.freedesktop.DBus.Properties", "Get",
+                             GLib.Variant("(ss)", (CUTEFISH[2], name)), GLib.VariantType.new("(v)")).unpack()[0]
+    except GLib.Error:
+        return None
+
+
+def cutefish_set(method, value):
+    try:
+        cutefish_call(CUTEFISH[2], method, GLib.Variant("(s)", (value,)))
+    except GLib.Error as e:
+        fail(_("The desktop refused the change: %s", "Der Desktop hat die Änderung abgelehnt: %s") % e.message)
+
+
+def add_stand_ins(icons, archive):
+    """Apple's icon for the apps that take the place of an Apple app"""
+    apple, _index = apple_icons(archive, set(STAND_INS.values()))
+    for name, original in STAND_INS.items():
+        path = "apps/scalable/%s.svg" % original
+        if path in apple:
+            icons["apps/scalable/%s.svg" % name] = apple[path]
+
+
+def desktop_files(archive):
+    """→ {file of the desktop: svg bytes}"""
+    sources = set(DESKTOP_ICONS.values()) | set(MENU_BAR_ICONS.values())
+    icons, _index = apple_icons(archive, {posixpath.basename(p)[:-len(".svg")] for p in sources})
+    missing = sources - set(icons)
+    if missing:
+        fail(_("The icon theme lacks %s.", "Im Icon-Theme fehlt %s.") % ", ".join(sorted(missing)))
+    files = {name: icons[source] for name, source in DESKTOP_ICONS.items()}
+    for name, source in MENU_BAR_ICONS.items():
+        for folder, colour in MENU_BAR_COLOURS.items():
+            files["menubar/%s/%s.svg" % (folder, name)] = icons[source].replace(b"#363636", colour)
+    return files
+
+
+def divert(action, path):
+    subprocess.run(["dpkg-divert", "--package", PACKAGE, "--divert", path + ".desktop",
+                    "--rename", "--quiet", action, path], check=True)
+
+
+def desktop_icons(args):
+    """As root: put the icons where the desktop reads them. dpkg keeps the
+    desktop's own files beside them, also over updates of the desktop."""
+    if os.geteuid() != 0:
+        fail(_("desktop-icons needs root.", "desktop-icons braucht Administratorrechte."))
+    if args.remove:
+        for name in list(DESKTOP_ICONS) + ["menubar/%s/%s.svg" % (f, n) for f in MENU_BAR_COLOURS for n in MENU_BAR_ICONS]:
+            path = os.path.join(DESKTOP_DIR, name)
+            owner = subprocess.run(["dpkg-divert", "--listpackage", path], capture_output=True, text=True).stdout.strip()
+            if owner == PACKAGE:
+                if os.path.exists(path):
+                    os.unlink(path)
+                divert("--remove", path)
+        return
+    if not os.path.isdir(DESKTOP_DIR):
+        return
+    files = desktop_files(download(
+        "https://codeload.github.com/%s/tar.gz/%s" % (ICONS_REPO, ICONS_COMMIT), ICONS_SHA256))
+    for name, data in files.items():
+        path = os.path.join(DESKTOP_DIR, name)
+        divert("--add", path)
+        with open(path + ".new", "wb") as file:
+            file.write(data)
+        os.chmod(path + ".new", 0o644)
+        os.rename(path + ".new", path)
+
+
+def run_desktop_icons(*options):
+    """Runs desktop-icons as root, if that is possible without a dialog"""
+    command = ["sudo"] if sys.stdin.isatty() else ["sudo", "-n"]
+    command += ["/usr/bin/kintsugios-mac-extras", "desktop-icons", *options]
+    if subprocess.run(command, stderr=None if sys.stdin.isatty() else subprocess.DEVNULL).returncode != 0:
+        info(_("The icons of the menu bar and of the Launchpad need an administrator: sudo %s",
+               "Die Symbole der Menüleiste und des Launchpads brauchen einen Administrator: sudo %s")
+             % " ".join(command[command.index("/usr/bin/kintsugios-mac-extras"):]))
+
+
 # ---------------------------------------------------------------- commands
 
 NOTICE = _(
@@ -297,7 +409,8 @@ def install(args):
         settings = gsettings(schema)
         if settings is not None:
             current[schema] = settings.get_string("icon-theme")
-    base = current.get(INTERFACE_SCHEMAS[0])
+    cutefish = cutefish_get("iconTheme")
+    base = cutefish or current.get(INTERFACE_SCHEMAS[0])
     if base in OVERLAYS.values():
         base = next(k for k, v in OVERLAYS.items() if v == base)
     if base not in OVERLAYS:
@@ -307,6 +420,8 @@ def install(args):
     info(_("Downloading the MacTahoe icon theme...", "Lade das MacTahoe-Icon-Theme..."))
     archive = download("https://codeload.github.com/%s/tar.gz/%s" % (ICONS_REPO, ICONS_COMMIT), ICONS_SHA256)
     icons, index = apple_icons(archive, APPLE_LOOKALIKES - APPLE_LOGOS if args.keep_logo else APPLE_LOOKALIKES)
+
+    add_stand_ins(icons, archive)
 
     wallpapers = {}
     if args.wallpaper:
@@ -352,7 +467,7 @@ def install(args):
             old = set_spice_value(path, "logo-icon", APPLE_LOGO)
             if old is not None and old != APPLE_LOGO:
                 state["logo-icon"].setdefault(path, old)
-    if not files and not args.keep_logo:
+    if not files and not args.keep_logo and not cutefish:
         info(_("The global menu has no settings yet: its logo stays as it is.",
                "Das globale Menü hat noch keine Einstellungen: sein Logo bleibt, wie es ist."))
 
@@ -364,6 +479,13 @@ def install(args):
             continue
         state["icon-theme"].setdefault(schema, theme)
         gsettings(schema).set_string("icon-theme", target)
+    if cutefish:
+        if cutefish != OVERLAYS[base]:
+            state["cutefish-icon-theme"] = cutefish
+        else:
+            cutefish_set("setIconTheme", base)  # so that it loads the icons again
+        run_desktop_icons()
+        cutefish_set("setIconTheme", OVERLAYS[base])
 
     if wallpapers:
         os.makedirs(BACKGROUND_DIR, exist_ok=True)
@@ -371,7 +493,12 @@ def install(args):
             with open(os.path.join(BACKGROUND_DIR, name), "wb") as f:
                 f.write(data)
         background = gsettings(BACKGROUND_SCHEMA)
-        if background is not None:
+        wallpaper = cutefish_get("wallpaper")
+        if wallpaper is not None:
+            if not wallpaper.startswith(BACKGROUND_DIR):
+                state["cutefish-wallpaper"] = wallpaper
+            cutefish_set("setWallpaper", os.path.join(BACKGROUND_DIR, "MacTahoe-night.jpeg"))
+        elif background is not None:
             if not uses_our_background(background):
                 state["background"] = background_state(background)
             background.set_string("picture-uri", GLib.filename_to_uri(
@@ -399,6 +526,13 @@ def remove(_args):
         settings = gsettings(schema)
         if settings is not None and settings.get_string("icon-theme") in OVERLAYS.values():
             settings.set_string("icon-theme", theme)
+    if os.path.exists(os.path.join(DESKTOP_DIR, "launchpad.svg.desktop")):
+        run_desktop_icons("--remove")
+    if cutefish_get("iconTheme") in OVERLAYS.values():
+        cutefish_set("setIconTheme", (state or {}).get("cutefish-icon-theme", "MacTahoe"))
+    wallpaper = cutefish_get("wallpaper")
+    if wallpaper and wallpaper.startswith(BACKGROUND_DIR) and (state or {}).get("cutefish-wallpaper"):
+        cutefish_set("setWallpaper", state["cutefish-wallpaper"])
     restore_logo(state or {})
     background = gsettings(BACKGROUND_SCHEMA)
     if state and background is not None and uses_our_background(background):
@@ -415,7 +549,8 @@ def remove(_args):
 
 def status(_args):
     installed = [o for o in OVERLAYS.values() if os.path.isdir(os.path.join(ICON_DIR, o))]
-    theme = gsettings(INTERFACE_SCHEMAS[0]).get_string("icon-theme")
+    settings = gsettings(INTERFACE_SCHEMAS[0]) or gsettings(INTERFACE_SCHEMAS[1])
+    theme = cutefish_get("iconTheme") or (settings.get_string("icon-theme") if settings else "?")
     info(_("Apple icons installed: %s", "Apple-Icons installiert: %s") % (", ".join(installed) or _("no", "nein")))
     info(_("Icon theme in use: %s", "Aktives Icon-Theme: %s") % theme)
     info(_("Tahoe wallpapers: %s", "Tahoe-Hintergrundbilder: %s")
@@ -438,8 +573,12 @@ def main():
     p.set_defaults(func=install)
     commands.add_parser("remove", help=_("undo everything", "alles rückgängig machen")).set_defaults(func=remove)
     commands.add_parser("status", help=_("show what is installed", "zeigen, was installiert ist")).set_defaults(func=status)
+    p = commands.add_parser("desktop-icons", help=_("the icons in the files of the desktop, as root (install does it)",
+                                                    "die Symbole in den Dateien des Desktops, als root (macht install)"))
+    p.add_argument("--remove", action="store_true", help=_("put the desktop's own back", "die eigenen des Desktops zurück"))
+    p.set_defaults(func=desktop_icons)
     args = parser.parse_args()
-    if os.geteuid() == 0:
+    if os.geteuid() == 0 and args.func is not desktop_icons:
         fail(_("Run this as the user whose desktop it is for, not as root.",
                "Als der Benutzer ausführen, für dessen Desktop es ist, nicht als root."))
     args.func(args)

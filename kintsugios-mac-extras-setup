@@ -9,7 +9,9 @@ DONE=${XDG_STATE_HOME:-${HOME}/.local/state}/kintsugios-mac-extras-setup.done
 [ ! -e "${DONE}" ] || exit 0
 
 # The logo is a setting of the global menu, which Cinnamon creates at the first login
+# and the Cutefish desktop has none
 for _ in $(seq 30); do
+  [ "${XDG_CURRENT_DESKTOP:-}" != Cutefish ] || break
   compgen -G "${XDG_CONFIG_HOME:-${HOME}/.config}/cinnamon/spices/global-menu@kintsugios/*.json" >/dev/null && break
   sleep 2
 done

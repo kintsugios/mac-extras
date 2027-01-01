@@ -37,6 +37,8 @@ first and asks (`--yes` skips that).
 |---|---|
 | Apple icons | From [MacTahoe-icon-theme](https://github.com/vinceliuice/MacTahoe-icon-theme) (GPL-3.0), at the same commit as in the ISO, it takes exactly the icons the ISO removes, with all names that point to them (e.g. `nemo` → Finder, `mintinstall` → App Store). They go to `~/.local/share/icons` as a small icon theme of their own, `MacTahoe-original`, `-dark` and `-light`. It inherits everything else from the installed MacTahoe. The active icon theme is switched to the matching variant (Cinnamon and GTK 4). |
 | Apple logo in the global menu | Setting `logo-icon` of `global-menu@kintsugios` → `start-here-symbolic`. Cinnamon is told over D-Bus (`org.Cinnamon.updateSetting`), and the logo changes at once. |
+| The Cutefish desktop | The same icon theme is switched on through the service of the desktop, at once. The logo in its menu bar stays KintsugiOS's. |
+| Launchpad, volume, Bluetooth, Control Center | The Cutefish desktop reads these from files of its own, in `/usr/share/cutefish-compositor/shell`. `install` puts the icons there with `sudo`, for all users; `dpkg-divert` keeps the originals beside them as `*.desktop`, also over updates. `remove`, or removing the package, brings them back. |
 | Tahoe wallpapers (`--wallpaper`) | `MacTahoe-day.jpeg` and `MacTahoe-night.jpeg` from [MacTahoe-gtk-theme](https://github.com/vinceliuice/MacTahoe-gtk-theme) to `~/.local/share/backgrounds/kintsugios-mac-extras/`. The night variant becomes the wallpaper. |
 
 The previous values are in `~/.local/state/kintsugios-mac-extras/state.json`. `remove` restores them, but
@@ -44,7 +46,7 @@ only where the user has not changed anything since, and deletes all downloaded f
 
 ## Requirements
 
-- KintsugiOS, or Cinnamon with the MacTahoe icon theme as the active one (otherwise `install` stops with
+- KintsugiOS, or Cinnamon or Cutefish with the MacTahoe icon theme as the active one (otherwise `install` stops with
   a message)
 - `python3` with PyGObject (part of Linux Mint), internet access
 

@@ -1,3 +1,16 @@
+kintsugios-mac-extras (0.3.1) resolute; urgency=medium
+
+  * Apple's icons for the terminal and Sidra (Music), and in the files of the
+    Cutefish desktop: Launchpad, volume, Bluetooth and Control Center.
+
+ -- Christian Manivong <13945902+chrismanivong@users.noreply.github.com>  Fri, 01 Jan 2027 03:30:00 +0100
+
+kintsugios-mac-extras (0.3.0) resolute; urgency=medium
+
+  * Works on the Cutefish desktop: icons and wallpaper.
+
+ -- Christian Manivong <13945902+chrismanivong@users.noreply.github.com>  Fri, 01 Jan 2027 03:15:00 +0100
+
 kintsugios-mac-extras (0.1.0) resolute; urgency=medium
 
   * First package. The setup at the first login moved here from the
