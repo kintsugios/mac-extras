@@ -1,3 +1,11 @@
+kintsugios-mac-extras (0.4.0) resolute; urgency=medium
+
+  * Brings the whole MacTahoe icon theme and its GTK themes, unchanged, which
+    kintsugios-look no longer contains. Run "kintsugios-mac-extras install"
+    once after this update.
+
+ -- Christian Manivong <13945902+chrismanivong@users.noreply.github.com>  Fri, 01 Jan 2027 04:10:00 +0100
+
 kintsugios-mac-extras (0.3.1) resolute; urgency=medium
 
   * Apple's icons for the terminal and Sidra (Music), and in the files of the

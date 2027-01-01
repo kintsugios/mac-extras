@@ -1,20 +1,20 @@
 #!/usr/bin/python3
-"""kintsugios-mac-extras: bring back Apple's logo and Apple's look, on request.
+"""kintsugios-mac-extras: the look of macOS Tahoe for KintsugiOS, on request.
 
-KintsugiOS ships the MacTahoe icon theme without the icons that copy Apple's:
-the Apple logo and the app icons of Finder, App Store, Photos, Safari, System
-Settings and Calculator. This tool brings them back for one user, if that user
-asks for it. It contains no Apple artwork itself: it downloads the unmodified
-MacTahoe icon theme from its authors (github.com/vinceliuice), pinned by commit
-and checked by sha256, and takes only those icons from it.
+KintsugiOS ships Cutefish's icons and nothing that copies Apple's. This tool
+brings the MacTahoe themes, for a user who asks for them. It contains no
+artwork itself: it downloads the themes unmodified from their authors
+(github.com/vinceliuice), pinned by commit and checked by sha256.
 
-What `install` does, for the user who runs it (no root):
-  - an icon theme "MacTahoe-original(-dark|-light)" in ~/.local/share/icons,
-    which holds only those icons and inherits everything else from the
-    installed MacTahoe theme, and switches to it
-  - the Apple logo in the global menu (setting "logo-icon")
+What `install` does, for the user who runs it:
+  - the icon theme MacTahoe (also -light and -dark) in ~/.local/share/icons,
+    and switches to it
+  - its GTK themes in ~/.local/share/themes, and names them for the Cutefish
+    desktop in ~/.local/share/cutefish/gtk-theme.conf
+  - with sudo: the icons that the Cutefish desktop reads from its own files
+  - on Cinnamon: the Apple logo in the global menu (setting "logo-icon")
   - with --wallpaper: the Tahoe wallpapers of the MacTahoe GTK theme
-  - with --keep-logo: all of this but the Apple logo; KintsugiOS's stays
+  - with --keep-logo: all of this without the Apple logo
 
 Running `install` again with other options switches between them.
 
@@ -31,6 +31,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import urllib.request
 
@@ -38,42 +39,34 @@ import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
-VERSION = "0.3.1"
+VERSION = "0.4.0"
 
-# The MacTahoe icon theme (GPL-3.0), tag 2026-09-10: the same commit the
-# KintsugiOS ISO installs, so the overlay matches the installed theme.
+# The MacTahoe icon theme (GPL-3.0), tag 2026-09-10
 ICONS_REPO = "vinceliuice/MacTahoe-icon-theme"
 ICONS_COMMIT = "839848b9a8a38a92a6936e30c4abe35cc6f2546d"
 ICONS_SHA256 = "00cb36a3883e40687ade9f57a0c1dd3e14fda84b73efc69aa86e2be67f32ab0a"
 
-# The wallpapers of the MacTahoe GTK theme (MIT), tag 2026-09-10
-WALLPAPER_REPO = "vinceliuice/MacTahoe-gtk-theme"
-WALLPAPER_COMMIT = "0aa2a2ba1e07277a49dae9a3b90881c899d2afbe"
+# The MacTahoe GTK theme (MIT), tag 2026-09-10, and its wallpapers
+GTK_REPO = "vinceliuice/MacTahoe-gtk-theme"
+GTK_COMMIT = "0aa2a2ba1e07277a49dae9a3b90881c899d2afbe"
+GTK_SHA256 = "53842037acac3cde6fed384e54878d8cc2aef2d7662287639ba1bbabdf454bb8"
 WALLPAPERS = {
     "MacTahoe-day.jpeg": "d9690911d21df7b594a5f200874a8785fac3119d691e2e3fffd52a95138878e2",
     "MacTahoe-night.jpeg": "d8e4ff9501188aab8a4fa9f9515bed825eb73ab1fb65acca30a9e2b708cc2965",
 }
 
-# The icons the ISO removes (see kintsugios-look, tools/make-theme.sh), by name
-# without .svg; every link to them comes back with them.
-APPLE_LOOKALIKES = {
-    "start-here", "start-here-symbolic", "folder-apple", "folder-apple-symbolic",
-    "file-manager", "softwarecenter", "system-software-install", "shotwell", "safari",
-    "preferences", "preferences-system", "application-default-icon", "calc",
-    "gnome-disks", "computer",
-    "utilities-system-monitor",
-}
+ICON_THEMES = ("MacTahoe", "MacTahoe-light", "MacTahoe-dark")
+GTK_THEMES = ("MacTahoe-Light", "MacTahoe-Dark", "MacTahoe-Light-solid", "MacTahoe-Dark-solid")
+# Cutefish has no blur behind GTK windows: the solid ones there
+GTK_THEME_CONF = "Light=MacTahoe-Light-solid\nDark=MacTahoe-Dark-solid\n"
+# The icon themes of versions before 0.4
+OLD_OVERLAYS = ("MacTahoe-original", "MacTahoe-original-dark", "MacTahoe-original-light")
+# In every theme that this tool installs
+MARKER = ".kintsugios-mac-extras"
 
-# Those of them that show the Apple logo: left out with --keep-logo
+# Icons that show the Apple logo: left out with --keep-logo
 APPLE_LOGOS = {"start-here", "start-here-symbolic", "folder-apple", "folder-apple-symbolic",
                "gnome-disks", "computer"}
-
-# Installed MacTahoe variant → its overlay with the Apple icons
-OVERLAYS = {
-    "MacTahoe": "MacTahoe-original",
-    "MacTahoe-dark": "MacTahoe-original-dark",
-    "MacTahoe-light": "MacTahoe-original-light",
-}
 APPLE_LOGO = "start-here-symbolic"
 
 INTERFACE_SCHEMAS = ("org.cinnamon.desktop.interface", "org.gnome.desktop.interface")
@@ -82,9 +75,21 @@ GLOBAL_MENU = "global-menu@kintsugios"
 # Apps of KintsugiOS that take the place of an Apple app → Apple's icon for it,
 # as it is called in the icon theme
 STAND_INS = {
-    "velocitty": "terminal",            # Terminal
-    "sidra": "gnome-music",             # Music
+    "velocitty": "terminal",
+    "sidra": "gnome-music",
+    "cutefish-music": "gnome-music",
+    "cutefish-preview": "eog",
+    "cutefish-clock": "preferences-system-time",
+    "cutefish-voice-memos": "gnome-sound-recorder",
+    "cutefish-videoplayer": "smplayer",
+    "cutefish-calculator": "calc",
+    "cutefish-disk-utility": "gnome-disks",
+    "clockenstein-clocks": "preferences-system-time",
+    "clockenstein-calendar": "calendar",
 }
+CUTEFISH_ICONS = "/usr/share/icons/Cutefish/apps/scalable"
+# Cutefish's calendar icon shows today's date, as on a Mac
+CUTEFISH_WINS = {"office-calendar"}
 # The Cutefish desktop reads these from files of its own, not from the icon
 # theme: file there → the icon that goes there
 DESKTOP_DIR = "/usr/share/cutefish-compositor/shell"
@@ -105,6 +110,8 @@ CUTEFISH = ("org.cutefish.Services", "/org/cutefish/Services/Appearance", "org.c
 
 DATA_DIR = GLib.get_user_data_dir()
 ICON_DIR = os.path.join(DATA_DIR, "icons")
+THEME_DIR = os.path.join(DATA_DIR, "themes")
+GTK_THEME_FILE = os.path.join(DATA_DIR, "cutefish", "gtk-theme.conf")
 BACKGROUND_DIR = os.path.join(DATA_DIR, "backgrounds", "kintsugios-mac-extras")
 SPICES_DIR = os.path.join(GLib.get_user_config_dir(), "cinnamon", "spices")
 STATE_FILE = os.path.join(GLib.get_user_state_dir(), "kintsugios-mac-extras", "state.json")
@@ -141,46 +148,108 @@ def download(url, sha256):
     return data
 
 
-def apple_icons(archive, wanted=APPLE_LOOKALIKES):
-    """→ {path in the theme: svg bytes} of the wanted Apple icons in the icon theme
-    archive, with every link to them resolved to a file.
-
-    The theme's install.sh merges src/ (files) and links/ (symbolic links) into
-    one tree; the same happens here, in memory."""
-    tree = {}  # path in the theme → ("file", member) or ("link", target path)
+def theme_icons(archive, paths):
+    """→ {path in the icon theme: svg bytes}, for files and links"""
     with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
-        for member in tar.getmembers():
-            parts = member.name.split("/", 2)
-            if len(parts) < 3 or parts[1] not in ("src", "links") or not member.name.endswith(".svg"):
-                continue
-            path = parts[2]
-            if member.isfile():
-                tree[path] = ("file", member)
-            elif member.issym():
-                tree[path] = ("link", posixpath.normpath(posixpath.join(posixpath.dirname(path), member.linkname)))
-
-        def resolve(path):
-            for _hop in range(40):
-                entry = tree.get(path)
-                if entry is None:
-                    return None
-                if entry[0] == "file":
-                    return path
-                path = entry[1]
-            return None
-
+        root = tar.getnames()[0].split("/")[0]
+        names = set(tar.getnames())
         icons = {}
-        for path in tree:
-            target = resolve(path)
-            if target is None or posixpath.basename(target)[:-len(".svg")] not in wanted:
-                continue
-            if path.startswith("/") or ".." in path.split("/"):
-                continue
-            icons[path] = tar.extractfile(tree[target][1]).read()
-        index = tar.extractfile(tar.getmember(tar.getnames()[0].split("/")[0] + "/src/index.theme")).read().decode()
-    if not icons:
-        fail(_("No Apple icons found in the icon theme.", "Keine Apple-Icons im Icon-Theme gefunden."))
-    return icons, index
+        for path in paths:
+            name = next((n for n in ("%s/%s/%s" % (root, part, path) for part in ("src", "links")) if n in names), None)
+            if name is None:
+                fail(_("The icon theme lacks %s.", "Im Icon-Theme fehlt %s.") % path)
+            member = tar.getmember(name)
+            if member.issym():  # the theme's install.sh puts links/ into the same tree as src/
+                target = posixpath.normpath(posixpath.join(posixpath.dirname(path), member.linkname))
+                icons.update({path: theme_icons(archive, [target])[target]})
+            else:
+                icons[path] = tar.extractfile(member).read()
+    return icons
+
+
+def unpack(archive, directory):
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:*") as tar:
+        tar.extractall(directory, filter="tar")
+
+
+def drop_broken_links(directory):
+    found = True
+    while found:  # a link may point to another link
+        found = False
+        for folder, folders, files in os.walk(directory):
+            for name in folders + files:
+                path = os.path.join(folder, name)
+                if os.path.islink(path) and not os.path.exists(path):
+                    os.unlink(path)
+                    found = True
+
+
+def build_icon_themes(archive, directory, keep_logo):
+    """Puts the icon themes into directory"""
+    with tempfile.TemporaryDirectory() as source:
+        unpack(archive, source)
+        # It only copies files and links
+        subprocess.run(["bash", "install.sh", "-d", directory], cwd=os.path.join(source, os.listdir(source)[0]),
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, check=True)
+    for theme in ICON_THEMES:
+        for folder, _folders, files in os.walk(os.path.join(directory, theme)):
+            for name in files:
+                stem = name[:-len(".svg")] if name.endswith(".svg") else ""
+                # A symbolic icon that points to a coloured one comes out as a black square
+                if (keep_logo and stem in APPLE_LOGOS) or (
+                        stem == "mark-location-symbolic" and os.path.basename(folder) == "scalable"):
+                    os.unlink(os.path.join(folder, name))
+    for theme in ICON_THEMES:  # the light and dark ones link into the first
+        drop_broken_links(os.path.join(directory, theme))
+
+    apps = os.path.join(directory, ICON_THEMES[0], "apps", "scalable")  # the others link to it
+    for name, original in STAND_INS.items():
+        path = os.path.join(apps, name + ".svg")
+        if os.path.exists(os.path.join(apps, original + ".svg")) and not os.path.lexists(path):
+            os.symlink(original + ".svg", path)
+    # The Cutefish desktop puts a white plate behind every app icon that the chosen
+    # theme does not have itself, so inheriting is not enough for Cutefish's own
+    for name in sorted(os.listdir(CUTEFISH_ICONS)) if os.path.isdir(CUTEFISH_ICONS) else []:
+        path = os.path.join(apps, name)
+        if name[:-len(".svg")] in CUTEFISH_WINS and os.path.lexists(path):
+            os.unlink(path)
+        if not os.path.lexists(path):
+            os.symlink(os.path.join(CUTEFISH_ICONS, name), path)
+
+    for theme in ICON_THEMES:
+        index = os.path.join(directory, theme, "index.theme")
+        with open(index, encoding="utf-8") as f:
+            lines = ["Inherits=Cutefish,Mint-Y,Adwaita,hicolor" if line.startswith("Inherits=") else line
+                     for line in f.read().splitlines()]
+        with open(index, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+        if shutil.which("gtk-update-icon-cache"):
+            subprocess.run(["gtk-update-icon-cache", "-q", "-f", "-t", os.path.join(directory, theme)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+
+def build_gtk_themes(archive, directory):
+    """Puts the GTK themes into directory, from their prebuilt archives"""
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
+        root = tar.getnames()[0].split("/")[0]
+        for theme in GTK_THEMES:
+            unpack(tar.extractfile("%s/release/%s.tar.xz" % (root, theme)).read(), directory)
+            for unused in ("gnome-shell", "plank", "unity", "xfwm4", "labwc"):
+                shutil.rmtree(os.path.join(directory, theme, unused), ignore_errors=True)
+
+
+def is_ours(path):
+    return os.path.exists(os.path.join(path, MARKER))
+
+
+def remove_themes():
+    for directory, themes in ((ICON_DIR, ICON_THEMES), (THEME_DIR, GTK_THEMES)):
+        for theme in themes:
+            if is_ours(os.path.join(directory, theme)):
+                shutil.rmtree(os.path.join(directory, theme))
+    for theme in OLD_OVERLAYS:
+        shutil.rmtree(os.path.join(ICON_DIR, theme), ignore_errors=True)
 
 
 # ---------------------------------------------------------------- settings
@@ -303,22 +372,9 @@ def cutefish_set(method, value):
         fail(_("The desktop refused the change: %s", "Der Desktop hat die Änderung abgelehnt: %s") % e.message)
 
 
-def add_stand_ins(icons, archive):
-    """Apple's icon for the apps that take the place of an Apple app"""
-    apple, _index = apple_icons(archive, set(STAND_INS.values()))
-    for name, original in STAND_INS.items():
-        path = "apps/scalable/%s.svg" % original
-        if path in apple:
-            icons["apps/scalable/%s.svg" % name] = apple[path]
-
-
 def desktop_files(archive):
     """→ {file of the desktop: svg bytes}"""
-    sources = set(DESKTOP_ICONS.values()) | set(MENU_BAR_ICONS.values())
-    icons, _index = apple_icons(archive, {posixpath.basename(p)[:-len(".svg")] for p in sources})
-    missing = sources - set(icons)
-    if missing:
-        fail(_("The icon theme lacks %s.", "Im Icon-Theme fehlt %s.") % ", ".join(sorted(missing)))
+    icons = theme_icons(archive, set(DESKTOP_ICONS.values()) | set(MENU_BAR_ICONS.values()))
     files = {name: icons[source] for name, source in DESKTOP_ICONS.items()}
     for name, source in MENU_BAR_ICONS.items():
         for folder, colour in MENU_BAR_COLOURS.items():
@@ -347,8 +403,7 @@ def desktop_icons(args):
         return
     if not os.path.isdir(DESKTOP_DIR):
         return
-    files = desktop_files(download(
-        "https://codeload.github.com/%s/tar.gz/%s" % (ICONS_REPO, ICONS_COMMIT), ICONS_SHA256))
+    files = desktop_files(codeload(ICONS_REPO, ICONS_COMMIT, ICONS_SHA256))
     for name, data in files.items():
         path = os.path.join(DESKTOP_DIR, name)
         divert("--add", path)
@@ -371,19 +426,17 @@ def run_desktop_icons(*options):
 # ---------------------------------------------------------------- commands
 
 NOTICE = _(
-    """This brings back Apple's logo and the icons that copy Apple's app icons
-(Finder, App Store, Photos, Safari, System Settings, Calculator), and with
---wallpaper the Tahoe wallpapers. With --keep-logo, the logo stays KintsugiOS's. They come from the MacTahoe themes by
-vinceliuice (github.com/vinceliuice), downloaded now, for you only.
+    """This brings the look of macOS: the MacTahoe icons and window themes, with icons
+that copy Apple's, and with --wallpaper the Tahoe wallpapers. With --keep-logo
+the Apple logo is left out. They come from vinceliuice
+(github.com/vinceliuice) and are downloaded now, for you only.
 
 Apple and the Apple logo are trademarks of Apple Inc. KintsugiOS is not
 affiliated with Apple, and doesn't ship these files itself.""",
-    """Damit kommen Apples Logo und die Icons zurück, die Apples App-Icons
-nachbilden (Finder, App Store, Fotos, Safari, Systemeinstellungen, Rechner),
-mit --wallpaper auch die Tahoe-Hintergrundbilder. Mit --keep-logo bleibt das
-Logo von KintsugiOS. Sie stammen aus den
-MacTahoe-Themes von vinceliuice (github.com/vinceliuice) und werden jetzt
-heruntergeladen, nur für dich.
+    """Damit kommt das Aussehen von macOS: die Icons und Fenster-Themes MacTahoe, mit
+Icons, die Apples nachbilden, mit --wallpaper auch die Tahoe-Hintergrundbilder.
+Mit --keep-logo bleibt das Apple-Logo weg. Sie stammen von vinceliuice
+(github.com/vinceliuice) und werden jetzt heruntergeladen, nur für dich.
 
 Apple und das Apple-Logo sind Marken der Apple Inc. KintsugiOS ist nicht mit
 Apple verbunden und liefert diese Dateien nicht selbst aus.""")
@@ -398,63 +451,54 @@ def confirm():
     return answer.strip().lower() in ("y", "yes", "j", "ja")
 
 
+def codeload(repo, commit, sha256):
+    return download("https://codeload.github.com/%s/tar.gz/%s" % (repo, commit), sha256)
+
+
 def install(args):
-    state = load_state() or {"icon-theme": {}, "logo-icon": {}}
+    state = load_state() or {}
     if not args.yes and not confirm():
         info(_("Nothing was changed.", "Nichts wurde geändert."))
         return
-
-    current = {}
-    for schema in INTERFACE_SCHEMAS:
-        settings = gsettings(schema)
-        if settings is not None:
-            current[schema] = settings.get_string("icon-theme")
+    for directory, themes in ((ICON_DIR, ICON_THEMES), (THEME_DIR, GTK_THEMES)):
+        for theme in themes:
+            path = os.path.join(directory, theme)
+            if os.path.lexists(path) and not is_ours(path):
+                fail(_("%s is there already and not from this tool. Move it away first.",
+                       "%s gibt es schon, aber nicht von diesem Werkzeug. Bitte zuerst verschieben.") % path)
     cutefish = cutefish_get("iconTheme")
-    base = cutefish or current.get(INTERFACE_SCHEMAS[0])
-    if base in OVERLAYS.values():
-        base = next(k for k, v in OVERLAYS.items() if v == base)
-    if base not in OVERLAYS:
-        fail(_("The icon theme is %s, not MacTahoe: the Apple icons only fit MacTahoe.",
-               "Das Icon-Theme ist %s, nicht MacTahoe: Die Apple-Icons passen nur zu MacTahoe.") % base)
 
-    info(_("Downloading the MacTahoe icon theme...", "Lade das MacTahoe-Icon-Theme..."))
-    archive = download("https://codeload.github.com/%s/tar.gz/%s" % (ICONS_REPO, ICONS_COMMIT), ICONS_SHA256)
-    icons, index = apple_icons(archive, APPLE_LOOKALIKES - APPLE_LOGOS if args.keep_logo else APPLE_LOOKALIKES)
-
-    add_stand_ins(icons, archive)
-
+    info(_("Downloading the MacTahoe themes...", "Lade die MacTahoe-Themes..."))
+    icon_archive = codeload(ICONS_REPO, ICONS_COMMIT, ICONS_SHA256)
+    gtk_archive = codeload(GTK_REPO, GTK_COMMIT, GTK_SHA256)
     wallpapers = {}
     if args.wallpaper:
         info(_("Downloading the Tahoe wallpapers...", "Lade die Tahoe-Hintergrundbilder..."))
         for name, sha256 in WALLPAPERS.items():
             wallpapers[name] = download("https://raw.githubusercontent.com/%s/%s/wallpaper/%s"
-                                        % (WALLPAPER_REPO, WALLPAPER_COMMIT, name), sha256)
+                                        % (GTK_REPO, GTK_COMMIT, name), sha256)
 
-    # Everything is downloaded and checked: only now change anything
-    for variant, overlay in OVERLAYS.items():
-        if not icon_theme_exists(variant):
-            continue
-        directory = os.path.join(ICON_DIR, overlay)
-        shutil.rmtree(directory, ignore_errors=True)
-        for path, svg in icons.items():
-            os.makedirs(os.path.dirname(os.path.join(directory, path)), exist_ok=True)
-            with open(os.path.join(directory, path), "wb") as f:
-                f.write(svg)
-        lines = []
-        for line in index.splitlines():
-            if line.startswith("Name="):
-                line = "Name=%s" % overlay
-            elif line.startswith("Comment="):
-                line = "Comment=%s with Apple's logo and app icons (kintsugios-mac-extras)" % variant
-            elif line.startswith("Inherits="):
-                line = "Inherits=%s,Mint-Y,Adwaita,hicolor" % variant
-            lines.append(line)
-        with open(os.path.join(directory, "index.theme"), "w", encoding="utf-8") as f:
-            f.write("\n".join(lines) + "\n")
-        if shutil.which("gtk-update-icon-cache"):
-            subprocess.run(["gtk-update-icon-cache", "-q", "-f", "-t", directory], check=False)
-    info(_("Installed %d Apple icons in %s.", "%d Apple-Icons in %s installiert.") % (len(icons), ICON_DIR))
+    # Beside their place first: nothing changes until everything is there
+    os.makedirs(DATA_DIR, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=DATA_DIR, prefix=".mac-extras-") as new:
+        icons, themes = os.path.join(new, "icons"), os.path.join(new, "themes")
+        os.mkdir(icons)
+        os.mkdir(themes)
+        build_icon_themes(icon_archive, icons, args.keep_logo)
+        build_gtk_themes(gtk_archive, themes)
+        remove_themes()
+        for source, target, names in ((icons, ICON_DIR, ICON_THEMES), (themes, THEME_DIR, GTK_THEMES)):
+            os.makedirs(target, exist_ok=True)
+            for name in names:
+                with open(os.path.join(source, name, MARKER), "w", encoding="utf-8"):
+                    pass
+                os.rename(os.path.join(source, name), os.path.join(target, name))
+    os.makedirs(os.path.dirname(GTK_THEME_FILE), exist_ok=True)
+    with open(GTK_THEME_FILE, "w", encoding="utf-8") as f:
+        f.write(GTK_THEME_CONF)
+    info(_("Installed the MacTahoe themes in %s.", "MacTahoe-Themes in %s installiert.") % DATA_DIR)
 
+    state.setdefault("logo-icon", {})
     # The logo before the theme: Cinnamon keeps the image it loads first, and only
     # loads it again when the icon theme changes. The other way round it could show
     # the icon of the same name from the old theme.
@@ -473,19 +517,24 @@ def install(args):
 
     time.sleep(1)
 
-    for schema, theme in current.items():
-        target = OVERLAYS.get(theme, theme if theme in OVERLAYS.values() else None)
-        if target is None:
+    for schema in INTERFACE_SCHEMAS:
+        settings = gsettings(schema)
+        if settings is None:
             continue
-        state["icon-theme"].setdefault(schema, theme)
-        gsettings(schema).set_string("icon-theme", target)
+        for key, theme in (("icon-theme", "MacTahoe-dark"), ("gtk-theme", "MacTahoe-Dark")):
+            old = settings.get_string(key)
+            # The Cutefish desktop sets its own; there only names of older versions are replaced
+            if old != theme and (not cutefish or old in OLD_OVERLAYS):
+                if old not in OLD_OVERLAYS:
+                    state.setdefault(key, {}).setdefault(schema, old)
+                settings.set_string(key, theme)
     if cutefish:
-        if cutefish != OVERLAYS[base]:
+        if cutefish not in ICON_THEMES + OLD_OVERLAYS:
             state["cutefish-icon-theme"] = cutefish
-        else:
-            cutefish_set("setIconTheme", base)  # so that it loads the icons again
         run_desktop_icons()
-        cutefish_set("setIconTheme", OVERLAYS[base])
+        if cutefish == ICON_THEMES[0]:
+            cutefish_set("setIconTheme", "Cutefish")  # so that it loads the icons again
+        cutefish_set("setIconTheme", ICON_THEMES[0])
 
     if wallpapers:
         os.makedirs(BACKGROUND_DIR, exist_ok=True)
@@ -521,37 +570,51 @@ def restore_logo(state):
 
 
 def remove(_args):
-    state = load_state()
-    for schema, theme in (state or {}).get("icon-theme", {}).items():
-        settings = gsettings(schema)
-        if settings is not None and settings.get_string("icon-theme") in OVERLAYS.values():
-            settings.set_string("icon-theme", theme)
+    state = load_state() or {}
+    remove_themes()
+    try:
+        with open(GTK_THEME_FILE, encoding="utf-8") as f:
+            ours = f.read() == GTK_THEME_CONF
+        if ours:
+            os.unlink(GTK_THEME_FILE)
+    except FileNotFoundError:
+        pass
+    for key, names in (("icon-theme", ICON_THEMES + OLD_OVERLAYS), ("gtk-theme", GTK_THEMES)):
+        for schema, old in state.get(key, {}).items():
+            settings = gsettings(schema)
+            if settings is None or settings.get_string(key) not in names:
+                continue
+            if old in names:  # came with kintsugios-look once
+                settings.reset(key)
+            else:
+                settings.set_string(key, old)
     if os.path.exists(os.path.join(DESKTOP_DIR, "launchpad.svg.desktop")):
         run_desktop_icons("--remove")
-    if cutefish_get("iconTheme") in OVERLAYS.values():
-        cutefish_set("setIconTheme", (state or {}).get("cutefish-icon-theme", "MacTahoe"))
+    if cutefish_get("iconTheme") in ICON_THEMES + OLD_OVERLAYS:
+        old = state.get("cutefish-icon-theme", "Cutefish")
+        cutefish_set("setIconTheme", old if icon_theme_exists(old) else "Cutefish")
+    cursors = cutefish_get("cursorTheme")
+    if cursors in ICON_THEMES and not icon_theme_exists(cursors):  # the theme has pointers too
+        cutefish_set("setCursorTheme", "WhiteSur-cursors" if icon_theme_exists("WhiteSur-cursors") else "default")
     wallpaper = cutefish_get("wallpaper")
-    if wallpaper and wallpaper.startswith(BACKGROUND_DIR) and (state or {}).get("cutefish-wallpaper"):
+    if wallpaper and wallpaper.startswith(BACKGROUND_DIR) and state.get("cutefish-wallpaper"):
         cutefish_set("setWallpaper", state["cutefish-wallpaper"])
-    restore_logo(state or {})
+    restore_logo(state)
     background = gsettings(BACKGROUND_SCHEMA)
-    if state and background is not None and uses_our_background(background):
-        # "picture-uri": written by version 0.1.0
-        restore_background(background, state.get("background", {"picture-uri": state.get("picture-uri", "")}))
+    if "background" in state and background is not None and uses_our_background(background):
+        restore_background(background, state["background"])
     Gio.Settings.sync()
-    for overlay in OVERLAYS.values():
-        shutil.rmtree(os.path.join(ICON_DIR, overlay), ignore_errors=True)
     shutil.rmtree(BACKGROUND_DIR, ignore_errors=True)
     shutil.rmtree(os.path.dirname(STATE_FILE), ignore_errors=True)
-    info(_("Removed. KintsugiOS's own icons and logo are back.",
-           "Entfernt. Die Icons und das Logo von KintsugiOS sind zurück."))
+    info(_("Removed. KintsugiOS's own look is back.",
+           "Entfernt. Das Aussehen von KintsugiOS ist zurück."))
 
 
 def status(_args):
-    installed = [o for o in OVERLAYS.values() if os.path.isdir(os.path.join(ICON_DIR, o))]
+    installed = [t for t in ICON_THEMES if is_ours(os.path.join(ICON_DIR, t))]
     settings = gsettings(INTERFACE_SCHEMAS[0]) or gsettings(INTERFACE_SCHEMAS[1])
     theme = cutefish_get("iconTheme") or (settings.get_string("icon-theme") if settings else "?")
-    info(_("Apple icons installed: %s", "Apple-Icons installiert: %s") % (", ".join(installed) or _("no", "nein")))
+    info(_("Themes installed: %s", "Installierte Themes: %s") % (", ".join(installed) or _("no", "nein")))
     info(_("Icon theme in use: %s", "Aktives Icon-Theme: %s") % theme)
     info(_("Tahoe wallpapers: %s", "Tahoe-Hintergrundbilder: %s")
          % (_("yes", "ja") if os.path.isdir(BACKGROUND_DIR) else _("no", "nein")))
@@ -560,8 +623,8 @@ def status(_args):
 def main():
     parser = argparse.ArgumentParser(
         prog="kintsugios-mac-extras",
-        description=_("Bring back Apple's logo and look-alike icons, for the current user.",
-                      "Apples Logo und die nachgebildeten Icons zurückholen, für den aktuellen Benutzer."))
+        description=_("The look of macOS Tahoe, for the current user.",
+                      "Das Aussehen von macOS Tahoe, für den aktuellen Benutzer."))
     parser.add_argument("--version", action="version", version=VERSION)
     commands = parser.add_subparsers(dest="command", required=True)
     p = commands.add_parser("install", help=_("download and switch on", "herunterladen und einschalten"))

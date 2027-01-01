@@ -1,10 +1,9 @@
 # kintsugios-mac-extras
 
-KintsugiOS looks like macOS Tahoe but ships none of Apple's artwork: the ISO removes the Apple logo from
-the MacTahoe icon theme, and the icons that imitate Apple's app icons (Finder, App Store, Photos, Safari,
-System Settings, Calculator). The icons of Linux Mint take their place.
-
-`kintsugios-mac-extras` brings them back for users who explicitly want them.
+KintsugiOS ships the icons of its desktop, Cutefish, and nothing that copies Apple's artwork.
+`kintsugios-mac-extras` brings the look of macOS Tahoe for users who explicitly want it: the MacTahoe
+icons (Finder, Trash, App Store, System Settings and so on), the matching theme for GTK programs, and the
+Tahoe wallpapers.
 
 **This repository contains none of Apple's artwork.** The tool downloads the files on the user's
 computer, unchanged from the repositories of their author
@@ -16,9 +15,9 @@ Apple and the Apple logo are trademarks of Apple Inc. KintsugiOS is not affiliat
 ## Usage
 
 ```sh
-kintsugios-mac-extras install              # Apple logo and Apple icons
+kintsugios-mac-extras install              # icons and themes
 kintsugios-mac-extras install --wallpaper  # the Tahoe wallpapers too
-kintsugios-mac-extras install --wallpaper --keep-logo  # everything, but with the logo of KintsugiOS
+kintsugios-mac-extras install --wallpaper --keep-logo  # everything, but without the Apple logo
 kintsugios-mac-extras status
 kintsugios-mac-extras remove               # everything back as before
 ```
@@ -35,7 +34,8 @@ first and asks (`--yes` skips that).
 
 | What | How |
 |---|---|
-| Apple icons | From [MacTahoe-icon-theme](https://github.com/vinceliuice/MacTahoe-icon-theme) (GPL-3.0), at the same commit as in the ISO, it takes exactly the icons the ISO removes, with all names that point to them (e.g. `nemo` → Finder, `mintinstall` → App Store). They go to `~/.local/share/icons` as a small icon theme of their own, `MacTahoe-original`, `-dark` and `-light`. It inherits everything else from the installed MacTahoe. The active icon theme is switched to the matching variant (Cinnamon and GTK 4). |
+| Icons | [MacTahoe-icon-theme](https://github.com/vinceliuice/MacTahoe-icon-theme) (GPL-3.0) goes to `~/.local/share/icons` as `MacTahoe`, `-light` and `-dark`, and becomes the icon theme. Apps that take the place of an Apple app get that app's icon by a link (`STAND_INS`). Icons that only Cutefish has are links to Cutefish's, as the desktop puts a white plate behind an app icon that the chosen theme lacks. With `--keep-logo`, the icons that show the Apple logo are left out. |
+| GTK programs | The prebuilt themes of [MacTahoe-gtk-theme](https://github.com/vinceliuice/MacTahoe-gtk-theme) (MIT) go to `~/.local/share/themes`. `~/.local/share/cutefish/gtk-theme.conf` names them for the Cutefish desktop. |
 | Apple logo in the global menu | Setting `logo-icon` of `global-menu@kintsugios` → `start-here-symbolic`. Cinnamon is told over D-Bus (`org.Cinnamon.updateSetting`), and the logo changes at once. |
 | The Cutefish desktop | The same icon theme is switched on through the service of the desktop, at once. The logo in its menu bar stays KintsugiOS's. |
 | Launchpad, volume, Bluetooth, Control Center | The Cutefish desktop reads these from files of its own, in `/usr/share/cutefish-compositor/shell`. `install` puts the icons there with `sudo`, for all users; `dpkg-divert` keeps the originals beside them as `*.desktop`, also over updates. `remove`, or removing the package, brings them back. |
@@ -46,18 +46,13 @@ only where the user has not changed anything since, and deletes all downloaded f
 
 ## Requirements
 
-- KintsugiOS, or Cinnamon or Cutefish with the MacTahoe icon theme as the active one (otherwise `install` stops with
-  a message)
-- `python3` with PyGObject (part of Linux Mint), internet access
+- KintsugiOS, or Cutefish or Cinnamon
+- `python3` with PyGObject (part of Linux Mint), `sudo` for the icons of the menu bar, internet access
 
 ## Maintenance
 
-If [`kintsugios-look`](https://github.com/kintsugios/look) changes its list of removed icons
-(`APPLE_LOOKALIKES` in `tools/make-theme.sh`) or the commit of the icon theme, `kintsugios-mac-extras` has
-to follow in both, otherwise the overlay does not fit.
-
 To pin a new commit: download the archive from
-`https://codeload.github.com/vinceliuice/MacTahoe-icon-theme/tar.gz/<commit>`, take its `sha256sum` and
+`https://codeload.github.com/vinceliuice/<repository>/tar.gz/<commit>`, take its `sha256sum` and
 enter both at the top of the script.
 
 ## License
